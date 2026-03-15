@@ -27,6 +27,8 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
 
     struct ParticleUniforms {
         var projectionMatrix: simd_float4x4
+        var viewMatrix: simd_float4x4       // ワールド空間 → カメラ空間
+        var cameraTransform: simd_float4x4  // カメラ空間 → ワールド空間 (スポーン時に使用)
         var deltaTime: Float
         var time: Float
         var particleCount: UInt32
@@ -101,35 +103,18 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
         let ptr = buf.contents().bindMemory(to: Particle.self, capacity: particleCount)
 
         for i in 0..<particleCount {
-            // 時間をずらして最初からバラバラに見せる
-            let ageFrac = Float(i) / Float(particleCount)
-            let life    = 2.5 + Float.random(in: 0...2)
-
+            // age = life にして初回 GPU 更新時に全粒子をワールド空間でリスポーンさせる
             ptr[i] = Particle(
-                position:      randomCameraSpacePosition(index: i),
-                velocity:      SIMD3<Float>(
-                    Float.random(in: -0.006...0.006),
-                    Float.random(in: 0.008...0.022),
-                    Float.random(in: -0.003...0.003)
-                ),
+                position:      .zero,
+                velocity:      .zero,
                 color:         diamondColor(index: i),
-                life:          life,
-                age:           ageFrac * life,   // 最初から散らばった状態
+                life:          1.0,
+                age:           1.0,
                 size:          Float.random(in: 8...22),
                 rotation:      Float.random(in: 0...(.pi * 2)),
                 rotationSpeed: Float.random(in: -2...2)
             )
         }
-    }
-
-    private func randomCameraSpacePosition(index: Int) -> SIMD3<Float> {
-        let angle  = Float(index) * 2.399963229  // 黄金角 (rad)
-        let radius = Float(index % 100) / 100.0 * 0.3 + 0.02
-        return SIMD3<Float>(
-            cos(angle) * radius,
-            sin(angle) * radius * 0.5,
-            -Float.random(in: 0.4...1.2)
-        )
     }
 
     private func diamondColor(index: Int) -> SIMD4<Float> {
@@ -217,19 +202,28 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
     private func updateUniforms(dt: Float, viewportSize: CGSize) {
         guard let uBuf = uniformsBuffer else { return }
 
-        // ARKit カメラから投影行列を取得
-        var projMatrix = simd_float4x4(1)
+        var projMatrix      = simd_float4x4(1)
+        var viewMatrix      = simd_float4x4(1)
+        var cameraTransform = simd_float4x4(1)
+
         if let frame = session.currentFrame {
+            // 投影行列: カメラ空間 → クリップ空間
             projMatrix = frame.camera.projectionMatrix(
                 for: .portrait,
                 viewportSize: viewportSize,
                 zNear: 0.001,
                 zFar: 100
             )
+            // ビュー行列: ワールド空間 → カメラ空間
+            viewMatrix = frame.camera.viewMatrix(for: .portrait)
+            // カメラトランスフォーム: カメラ空間 → ワールド空間 (スポーン位置計算用)
+            cameraTransform = frame.camera.transform
         }
 
         var uniforms = ParticleUniforms(
             projectionMatrix: projMatrix,
+            viewMatrix:       viewMatrix,
+            cameraTransform:  cameraTransform,
             deltaTime: dt,
             time: time,
             particleCount: UInt32(particleCount)

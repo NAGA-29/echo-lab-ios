@@ -8,9 +8,11 @@ import SceneKit
 // ARSCNView (カメラ背景) + 透明な MTKView オーバーレイ構成
 
 struct MetalParticleView: View {
+    let isActive: Bool
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            MetalARContainer()
+            MetalARContainer(isActive: isActive)
                 .edgesIgnoringSafeArea(.all)
 
             VStack(spacing: 4) {
@@ -30,6 +32,7 @@ struct MetalParticleView: View {
 // MARK: - UIViewRepresentable
 
 struct MetalARContainer: UIViewRepresentable {
+    let isActive: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -44,9 +47,8 @@ struct MetalARContainer: UIViewRepresentable {
         arView.translatesAutoresizingMaskIntoConstraints = false
         arView.autoenablesDefaultLighting = false
         arView.scene = SCNScene()
-
-        let arConfig = ARWorldTrackingConfiguration()
-        arView.session.run(arConfig)
+        arView.session.run(ARWorldTrackingConfiguration())
+        context.coordinator.arView = arView
 
         container.addSubview(arView)
         NSLayoutConstraint.activate([
@@ -82,9 +84,16 @@ struct MetalARContainer: UIViewRepresentable {
         return container
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {}
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if isActive {
+            context.coordinator.arView?.session.run(ARWorldTrackingConfiguration())
+        } else {
+            context.coordinator.arView?.session.pause()
+        }
+    }
 
     class Coordinator: NSObject {
         var renderer: MetalParticleRenderer?
+        var arView: ARSCNView?
     }
 }

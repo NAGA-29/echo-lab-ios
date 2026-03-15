@@ -7,9 +7,11 @@ import ARKit
 // ECS (Entity Component System) アーキテクチャによる最新のアプローチ
 
 struct RealityKitParticleView: View {
+    let isActive: Bool
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            RealityKitARContainer()
+            RealityKitARContainer(isActive: isActive)
                 .edgesIgnoringSafeArea(.all)
 
             VStack(spacing: 4) {
@@ -29,22 +31,29 @@ struct RealityKitParticleView: View {
 // MARK: - UIViewRepresentable
 
 struct RealityKitARContainer: UIViewRepresentable {
+    let isActive: Bool
+
     func makeUIView(context: Context) -> ARView {
         let arView = ARView(frame: .zero)
-
-        // ARKit ワールドトラッキング設定
-        let config = ARWorldTrackingConfiguration()
-        config.planeDetection = [.horizontal, .vertical]
-        config.environmentTexturing = .automatic
-        arView.session.run(config)
-
-        // カメラを基準にパーティクルアンカーを配置
+        arView.session.run(makeARConfig())
         setupDiamondParticles(in: arView)
-
         return arView
     }
 
-    func updateUIView(_ uiView: ARView, context: Context) {}
+    func updateUIView(_ uiView: ARView, context: Context) {
+        if isActive {
+            uiView.session.run(makeARConfig())
+        } else {
+            uiView.session.pause()
+        }
+    }
+
+    private func makeARConfig() -> ARWorldTrackingConfiguration {
+        let config = ARWorldTrackingConfiguration()
+        config.planeDetection = [.horizontal, .vertical]
+        config.environmentTexturing = .automatic
+        return config
+    }
 
     // MARK: - Diamond Particle Setup
 

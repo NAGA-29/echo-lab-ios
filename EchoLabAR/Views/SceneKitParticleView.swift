@@ -7,9 +7,11 @@ import ARKit
 // ノードベースの従来型アプローチ (WWDC25 でソフト非推奨が発表済み)
 
 struct SceneKitParticleView: View {
+    let isActive: Bool
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            SceneKitARContainer()
+            SceneKitARContainer(isActive: isActive)
                 .edgesIgnoringSafeArea(.all)
 
             VStack(spacing: 4) {
@@ -32,6 +34,7 @@ struct SceneKitParticleView: View {
 // MARK: - UIViewRepresentable
 
 struct SceneKitARContainer: UIViewRepresentable {
+    let isActive: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -42,20 +45,25 @@ struct SceneKitARContainer: UIViewRepresentable {
         sceneView.delegate = context.coordinator
         sceneView.autoenablesDefaultLighting = true
         sceneView.automaticallyUpdatesLighting = true
-
-        // ARKit ワールドトラッキング
-        let config = ARWorldTrackingConfiguration()
-        config.planeDetection = [.horizontal]
-        config.environmentTexturing = .automatic
-        sceneView.session.run(config)
-
-        // ダイヤモンドパーティクルをカメラ前方に配置
+        sceneView.session.run(makeARConfig())
         setupDiamondParticles(in: sceneView)
-
         return sceneView
     }
 
-    func updateUIView(_ uiView: ARSCNView, context: Context) {}
+    func updateUIView(_ uiView: ARSCNView, context: Context) {
+        if isActive {
+            uiView.session.run(makeARConfig())
+        } else {
+            uiView.session.pause()
+        }
+    }
+
+    private func makeARConfig() -> ARWorldTrackingConfiguration {
+        let config = ARWorldTrackingConfiguration()
+        config.planeDetection = [.horizontal]
+        config.environmentTexturing = .automatic
+        return config
+    }
 
     // MARK: - Particle Setup
 

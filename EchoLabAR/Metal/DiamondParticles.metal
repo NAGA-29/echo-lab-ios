@@ -21,6 +21,8 @@ struct Particle {
 
 struct ParticleUniforms {
     float4x4 projectionMatrix;
+    float4x4 viewMatrix;       // ワールド空間 → カメラ空間
+    float4x4 cameraTransform;  // カメラ空間 → ワールド空間
     float     deltaTime;
     float     time;
     uint      particleCount;
@@ -68,12 +70,14 @@ kernel void updateParticles(
     if (p.age >= p.life) {
         uint  useed = uint(gid * 2654435761u + uint(uniforms.time * 1000));
 
-        // カメラ正面球体内にランダムに配置
+        // カメラ前方にカメラ相対座標でスポーン位置を決める
         float3 dir = randomDirection(useed, uniforms.time);
         float  r   = 0.05f + hash(useed * 3u) * 0.25f;
+        float3 camRelPos = float3(dir.x * r, dir.y * r * 0.6f, -0.4f - hash(useed * 5u) * 0.8f);
 
-        // z は常に -0.4〜-1.2 (カメラ前方)
-        p.position = float3(dir.x * r, dir.y * r * 0.6f, -0.4f - hash(useed * 5u) * 0.8f);
+        // カメラ空間 → ワールド空間に変換して粒子をワールド座標で保持
+        float4 worldPos4 = uniforms.cameraTransform * float4(camRelPos, 1.0f);
+        p.position = worldPos4.xyz;
 
         // ゆっくり上方向へ漂う速度
         p.velocity = float3(
@@ -126,16 +130,17 @@ vertex VertexOut particleVertex(
 {
     const Particle p = particles[vid];
 
-    // カメラ空間 → クリップ空間 (ビュー行列不要: 既にカメラ相対座標)
-    float4 clipPos = uniforms.projectionMatrix * float4(p.position, 1.0f);
+    // ワールド空間 → カメラ空間 → クリップ空間
+    float4 cameraPos = uniforms.viewMatrix * float4(p.position, 1.0f);
+    float4 clipPos   = uniforms.projectionMatrix * cameraPos;
 
     VertexOut out;
     out.position  = clipPos;
     out.color     = p.color;
     out.rotation  = p.rotation;
 
-    // 距離によってサイズ調整
-    float depth   = max(-p.position.z, 0.01f);
+    // カメラ空間での深度でサイズ調整
+    float depth   = max(-cameraPos.z, 0.01f);
     out.pointSize = clamp(p.size / depth, 3.0f, 60.0f);
 
     return out;
