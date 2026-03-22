@@ -1,7 +1,6 @@
 import SwiftUI
 import SceneKit
 import ARKit
-import UIKit
 
 // MARK: - SceneKit Tab
 // ARSCNView + SCNParticleSystem を使ったダイヤモンドパーティクル
@@ -61,9 +60,6 @@ struct SceneKitARContainer: UIViewRepresentable {
     // MARK: - Particle Setup
 
     private func setupDiamondParticles(in sceneView: ARSCNView) {
-        let scene = sceneView.scene
-        let rootNode = scene.rootNode
-
         // カメラノードを取得してパーティクルシステムを子に追加
         guard let cameraNode = sceneView.pointOfView else {
             // セッション開始前なので少し遅延して再試行

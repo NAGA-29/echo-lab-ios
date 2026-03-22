@@ -91,8 +91,8 @@ struct RealityKitARContainer: UIViewRepresentable {
         particles.mainEmitter.color = scheme.particleColor
 
         // 速度: ゆったりと浮遊
-        particles.mainEmitter.speed = 0.025
-        particles.mainEmitter.speedVariation = 0.015
+        particles.speed = 0.025
+        particles.speedVariation = 0.015
 
         // 全方向に広がる
         particles.mainEmitter.spreadingAngle = .pi
@@ -101,7 +101,7 @@ struct RealityKitARContainer: UIViewRepresentable {
         particles.mainEmitter.acceleration = [0, 0.01, 0]
 
         // 回転でキラキラ感
-        particles.mainEmitter.particlesInheritTransform = false
+        particles.particlesInheritTransform = false
 
         entity.components[ParticleEmitterComponent.self] = particles
         return entity
@@ -113,33 +113,33 @@ struct RealityKitARContainer: UIViewRepresentable {
 enum DiamondColorScheme {
     case white, iceBlue, gold, roseGold, rainbow
 
-    var particleColor: ParticleEmitterComponent.ParticleColor {
+    var particleColor: ParticleEmitterComponent.ParticleEmitter.ParticleColor {
         switch self {
         case .white:
             return .evolving(
-                start: .constant(.single(UIColor(white: 1.0, alpha: 1.0))),
-                end: .constant(.single(UIColor(white: 0.9, alpha: 0.0)))
+                start: .single(UIColor(white: 1.0, alpha: 1.0)),
+                end: .single(UIColor(white: 0.9, alpha: 0.0))
             )
         case .iceBlue:
             return .evolving(
-                start: .constant(.single(UIColor(red: 0.7, green: 0.92, blue: 1.0, alpha: 1.0))),
-                end: .constant(.single(UIColor(red: 0.5, green: 0.8, blue: 1.0, alpha: 0.0)))
+                start: .single(UIColor(red: 0.7, green: 0.92, blue: 1.0, alpha: 1.0)),
+                end: .single(UIColor(red: 0.5, green: 0.8, blue: 1.0, alpha: 0.0))
             )
         case .gold:
             return .evolving(
-                start: .constant(.single(UIColor(red: 1.0, green: 0.88, blue: 0.35, alpha: 1.0))),
-                end: .constant(.single(UIColor(red: 1.0, green: 0.7, blue: 0.1, alpha: 0.0)))
+                start: .single(UIColor(red: 1.0, green: 0.88, blue: 0.35, alpha: 1.0)),
+                end: .single(UIColor(red: 1.0, green: 0.7, blue: 0.1, alpha: 0.0))
             )
         case .roseGold:
             return .evolving(
-                start: .constant(.single(UIColor(red: 1.0, green: 0.75, blue: 0.78, alpha: 1.0))),
-                end: .constant(.single(UIColor(red: 1.0, green: 0.6, blue: 0.6, alpha: 0.0)))
+                start: .single(UIColor(red: 1.0, green: 0.75, blue: 0.78, alpha: 1.0)),
+                end: .single(UIColor(red: 1.0, green: 0.6, blue: 0.6, alpha: 0.0))
             )
         case .rainbow:
-            // ランダムに白〜水色〜金色が混在
-            return .random(
-                a: .single(UIColor(red: 0.9, green: 0.95, blue: 1.0, alpha: 1.0)),
-                b: .single(UIColor(red: 1.0, green: 0.88, blue: 0.35, alpha: 1.0))
+            // 水色→金色へと変化
+            return .evolving(
+                start: .single(UIColor(red: 0.9, green: 0.95, blue: 1.0, alpha: 1.0)),
+                end: .single(UIColor(red: 1.0, green: 0.88, blue: 0.35, alpha: 1.0))
             )
         }
     }

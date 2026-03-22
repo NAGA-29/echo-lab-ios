@@ -1,0 +1,3 @@
+{
+  "//": "Local-only Claude settings template. Do NOT commit real tool permissions. Create an untracked .claude/settings.local.json for your own overrides."
+}

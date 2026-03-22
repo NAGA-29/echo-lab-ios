@@ -66,7 +66,6 @@ kernel void updateParticles(
 
     // ライフ終了 → リスポーン
     if (p.age >= p.life) {
-        float seed = float(gid) * 0.6180339887f + uniforms.time * 0.07f;
         uint  useed = uint(gid * 2654435761u + uint(uniforms.time * 1000));
 
         // カメラ正面球体内にランダムに配置
