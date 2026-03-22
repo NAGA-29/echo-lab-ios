@@ -27,10 +27,23 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
 
     struct ParticleUniforms {
         var projectionMatrix: simd_float4x4
+        var viewMatrix: simd_float4x4       // ワールド空間 → カメラ空間
+        var cameraTransform: simd_float4x4  // カメラ空間 → ワールド空間 (スポーン時に使用)
         var deltaTime: Float
         var time: Float
         var particleCount: UInt32
         var _pad: Float = 0
+    }
+
+    // ひし形オブジェクト用ユニフォーム (Metal シェーダーの DiamondObjectUniforms と一致させること)
+    struct DiamondObjectUniforms {
+        var projectionMatrix: simd_float4x4  // 64 bytes
+        var viewMatrix: simd_float4x4        // 64 bytes
+        var color: SIMD4<Float>              // 16 bytes
+        var worldCenter: SIMD4<Float>        // 16 bytes (xyz使用, w=pad)
+        var halfWidth: Float                 //  4 bytes
+        var halfHeight: Float                //  4 bytes
+        var _pad: SIMD2<Float> = .zero       //  8 bytes
     }
 
     // MARK: - プロパティ
@@ -41,13 +54,16 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
 
     private var renderPipelineState: MTLRenderPipelineState?
     private var computePipelineState: MTLComputePipelineState?
+    private var diamondRenderPipelineState: MTLRenderPipelineState?
 
     private var particleBuffer: MTLBuffer?
     private var uniformsBuffer: MTLBuffer?
+    private var diamondUniformsBuffer: MTLBuffer?
 
     private let particleCount = 500
     private var time: Float = 0
     private var lastDrawableSize: CGSize = .zero
+    private var diamondWorldCenter: SIMD3<Float>? = nil
 
     // MARK: - 初期化
 
@@ -58,6 +74,10 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
         super.init()
         buildPipelines()
         initParticles()
+        diamondUniformsBuffer = device.makeBuffer(
+            length: MemoryLayout<DiamondObjectUniforms>.stride,
+            options: .storageModeShared
+        )
     }
 
     // MARK: - Metal パイプライン構築
@@ -84,6 +104,21 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
 
         renderPipelineState = try? device.makeRenderPipelineState(descriptor: rpDesc)
 
+        // --- ひし形オブジェクトパイプライン (通常アルファ合成) ---
+        let dDesc = MTLRenderPipelineDescriptor()
+        dDesc.vertexFunction   = library.makeFunction(name: "diamondObjVertex")
+        dDesc.fragmentFunction = library.makeFunction(name: "diamondObjFragment")
+        dDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
+
+        let dAtt = dDesc.colorAttachments[0]!
+        dAtt.isBlendingEnabled           = true
+        dAtt.sourceRGBBlendFactor        = .sourceAlpha
+        dAtt.destinationRGBBlendFactor   = .oneMinusSourceAlpha
+        dAtt.sourceAlphaBlendFactor      = .one
+        dAtt.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+
+        diamondRenderPipelineState = try? device.makeRenderPipelineState(descriptor: dDesc)
+
         // --- コンピュートパイプライン (パーティクル更新) ---
         if let updateFn = library.makeFunction(name: "updateParticles") {
             computePipelineState = try? device.makeComputePipelineState(function: updateFn)
@@ -101,35 +136,18 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
         let ptr = buf.contents().bindMemory(to: Particle.self, capacity: particleCount)
 
         for i in 0..<particleCount {
-            // 時間をずらして最初からバラバラに見せる
-            let ageFrac = Float(i) / Float(particleCount)
-            let life    = 2.5 + Float.random(in: 0...2)
-
+            // age = life にして初回 GPU 更新時に全粒子をワールド空間でリスポーンさせる
             ptr[i] = Particle(
-                position:      randomCameraSpacePosition(index: i),
-                velocity:      SIMD3<Float>(
-                    Float.random(in: -0.006...0.006),
-                    Float.random(in: 0.008...0.022),
-                    Float.random(in: -0.003...0.003)
-                ),
+                position:      .zero,
+                velocity:      .zero,
                 color:         diamondColor(index: i),
-                life:          life,
-                age:           ageFrac * life,   // 最初から散らばった状態
+                life:          1.0,
+                age:           1.0,
                 size:          Float.random(in: 8...22),
                 rotation:      Float.random(in: 0...(.pi * 2)),
                 rotationSpeed: Float.random(in: -2...2)
             )
         }
-    }
-
-    private func randomCameraSpacePosition(index: Int) -> SIMD3<Float> {
-        let angle  = Float(index) * 2.399963229  // 黄金角 (rad)
-        let radius = Float(index % 100) / 100.0 * 0.3 + 0.02
-        return SIMD3<Float>(
-            cos(angle) * radius,
-            sin(angle) * radius * 0.5,
-            -Float.random(in: 0.4...1.2)
-        )
     }
 
     private func diamondColor(index: Int) -> SIMD4<Float> {
@@ -168,8 +186,8 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
         // 1. GPU でパーティクル物理更新
         updateParticlesOnGPU(commandBuffer: cb)
 
-        // 2. パーティクルをレンダリング
-        renderParticles(commandBuffer: cb, renderPassDescriptor: rpd)
+        // 2. パーティクル + ひし形オブジェクトをレンダリング
+        renderFrame(commandBuffer: cb, renderPassDescriptor: rpd)
 
         cb.present(drawable)
         cb.commit()
@@ -195,9 +213,9 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
         enc.endEncoding()
     }
 
-    // MARK: - レンダリング (ポイントスプライト)
+    // MARK: - レンダリング (パーティクル + ひし形オブジェクト)
 
-    private func renderParticles(commandBuffer: MTLCommandBuffer, renderPassDescriptor: MTLRenderPassDescriptor) {
+    private func renderFrame(commandBuffer: MTLCommandBuffer, renderPassDescriptor: MTLRenderPassDescriptor) {
         guard
             let pipeline = renderPipelineState,
             let pBuf = particleBuffer,
@@ -205,10 +223,19 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
             let enc  = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor)
         else { return }
 
+        // パーティクル (加算合成)
         enc.setRenderPipelineState(pipeline)
         enc.setVertexBuffer(pBuf, offset: 0, index: 0)
         enc.setVertexBuffer(uBuf, offset: 0, index: 1)
         enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: particleCount)
+
+        // ひし形オブジェクト (通常アルファ合成)
+        if let dPipeline = diamondRenderPipelineState, let dUBuf = diamondUniformsBuffer {
+            enc.setRenderPipelineState(dPipeline)
+            enc.setVertexBuffer(dUBuf, offset: 0, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        }
+
         enc.endEncoding()
     }
 
@@ -217,19 +244,28 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
     private func updateUniforms(dt: Float, viewportSize: CGSize) {
         guard let uBuf = uniformsBuffer else { return }
 
-        // ARKit カメラから投影行列を取得
-        var projMatrix = simd_float4x4(1)
+        var projMatrix      = simd_float4x4(1)
+        var viewMatrix      = simd_float4x4(1)
+        var cameraTransform = simd_float4x4(1)
+
         if let frame = session.currentFrame {
+            // 投影行列: カメラ空間 → クリップ空間
             projMatrix = frame.camera.projectionMatrix(
                 for: .portrait,
                 viewportSize: viewportSize,
                 zNear: 0.001,
                 zFar: 100
             )
+            // ビュー行列: ワールド空間 → カメラ空間
+            viewMatrix = frame.camera.viewMatrix(for: .portrait)
+            // カメラトランスフォーム: カメラ空間 → ワールド空間 (スポーン位置計算用)
+            cameraTransform = frame.camera.transform
         }
 
         var uniforms = ParticleUniforms(
             projectionMatrix: projMatrix,
+            viewMatrix:       viewMatrix,
+            cameraTransform:  cameraTransform,
             deltaTime: dt,
             time: time,
             particleCount: UInt32(particleCount)
@@ -237,6 +273,29 @@ final class MetalParticleRenderer: NSObject, MTKViewDelegate {
 
         withUnsafeBytes(of: &uniforms) { src in
             uBuf.contents().copyMemory(from: src.baseAddress!, byteCount: src.count)
+        }
+
+        // ひし形: 初回フレームでワールド位置を確定 (カメラ前方 0.8m)
+        if diamondWorldCenter == nil, let frame = session.currentFrame {
+            let c       = frame.camera.transform
+            let forward = -SIMD3<Float>(c.columns.2.x, c.columns.2.y, c.columns.2.z)
+            let pos     =  SIMD3<Float>(c.columns.3.x, c.columns.3.y, c.columns.3.z)
+            diamondWorldCenter = pos + forward * 0.8
+        }
+
+        // ひし形オブジェクトユニフォーム更新
+        if let dUBuf = diamondUniformsBuffer, let center = diamondWorldCenter {
+            var dUniforms = DiamondObjectUniforms(
+                projectionMatrix: projMatrix,
+                viewMatrix:       viewMatrix,
+                color:       SIMD4<Float>(0.75, 0.93, 1.0, 0.85),
+                worldCenter: SIMD4<Float>(center.x, center.y, center.z, 0),
+                halfWidth:   0.12,
+                halfHeight:  0.18
+            )
+            withUnsafeBytes(of: &dUniforms) { src in
+                dUBuf.contents().copyMemory(from: src.baseAddress!, byteCount: src.count)
+            }
         }
     }
 }

@@ -21,6 +21,8 @@ struct Particle {
 
 struct ParticleUniforms {
     float4x4 projectionMatrix;
+    float4x4 viewMatrix;       // ワールド空間 → カメラ空間
+    float4x4 cameraTransform;  // カメラ空間 → ワールド空間
     float     deltaTime;
     float     time;
     uint      particleCount;
@@ -68,12 +70,14 @@ kernel void updateParticles(
     if (p.age >= p.life) {
         uint  useed = uint(gid * 2654435761u + uint(uniforms.time * 1000));
 
-        // カメラ正面球体内にランダムに配置
+        // カメラ前方にカメラ相対座標でスポーン位置を決める
         float3 dir = randomDirection(useed, uniforms.time);
         float  r   = 0.05f + hash(useed * 3u) * 0.25f;
+        float3 camRelPos = float3(dir.x * r, dir.y * r * 0.6f, -0.4f - hash(useed * 5u) * 0.8f);
 
-        // z は常に -0.4〜-1.2 (カメラ前方)
-        p.position = float3(dir.x * r, dir.y * r * 0.6f, -0.4f - hash(useed * 5u) * 0.8f);
+        // カメラ空間 → ワールド空間に変換して粒子をワールド座標で保持
+        float4 worldPos4 = uniforms.cameraTransform * float4(camRelPos, 1.0f);
+        p.position = worldPos4.xyz;
 
         // ゆっくり上方向へ漂う速度
         p.velocity = float3(
@@ -126,16 +130,17 @@ vertex VertexOut particleVertex(
 {
     const Particle p = particles[vid];
 
-    // カメラ空間 → クリップ空間 (ビュー行列不要: 既にカメラ相対座標)
-    float4 clipPos = uniforms.projectionMatrix * float4(p.position, 1.0f);
+    // ワールド空間 → カメラ空間 → クリップ空間
+    float4 cameraPos = uniforms.viewMatrix * float4(p.position, 1.0f);
+    float4 clipPos   = uniforms.projectionMatrix * cameraPos;
 
     VertexOut out;
     out.position  = clipPos;
     out.color     = p.color;
     out.rotation  = p.rotation;
 
-    // 距離によってサイズ調整
-    float depth   = max(-p.position.z, 0.01f);
+    // カメラ空間での深度でサイズ調整
+    float depth   = max(-cameraPos.z, 0.01f);
     out.pointSize = clamp(p.size / depth, 3.0f, 60.0f);
 
     return out;
@@ -184,5 +189,80 @@ fragment float4 particleFragment(
     // 加算合成向けに alpha を強調
     col.rgb = min(col.rgb, float3(1.5f));  // HDR 的な輝き
 
+    return col;
+}
+
+// ============================================================
+// ひし形オブジェクト (静的・カメラ前方固定)
+// ============================================================
+
+struct DiamondObjectUniforms {
+    float4x4 projectionMatrix;  // 64 bytes
+    float4x4 viewMatrix;        // 64 bytes
+    float4   color;             // 16 bytes
+    float4   worldCenter;       // 16 bytes (xyz使用, w=pad)
+    float    halfWidth;         //  4 bytes
+    float    halfHeight;        //  4 bytes
+    float2   _pad;              //  8 bytes
+};
+
+struct DiamondObjOut {
+    float4 position [[ position ]];
+    float2 uv;
+    float4 color;
+};
+
+// 頂点シェーダー: 6頂点 (2三角形) をユニフォームだけで生成
+vertex DiamondObjOut diamondObjVertex(
+    uint                            vid      [[ vertex_id ]],
+    constant DiamondObjectUniforms& uniforms [[ buffer(0) ]])
+{
+    // ひし形 UV: top, right, bottom, left
+    float2 uvs[4]  = { float2(0, 1), float2(1, 0), float2(0, -1), float2(-1, 0) };
+    uint   tris[6] = { 0, 1, 2,  0, 2, 3 };
+
+    float2 uv = uvs[tris[vid]];
+
+    // ワールド空間での頂点位置 (ひし形はXY平面に展開)
+    float3 worldPos = uniforms.worldCenter.xyz
+                    + float3(uv.x * uniforms.halfWidth,
+                             uv.y * uniforms.halfHeight,
+                             0.0f);
+
+    // ワールド → カメラ → クリップ
+    float4 camPos  = uniforms.viewMatrix * float4(worldPos, 1.0f);
+    float4 clipPos = uniforms.projectionMatrix * camPos;
+
+    DiamondObjOut out;
+    out.position = clipPos;
+    out.uv       = uv;
+    out.color    = uniforms.color;
+    return out;
+}
+
+// フラグメントシェーダー: 内側グロー + スペキュラ + 十字スパークル
+fragment float4 diamondObjFragment(DiamondObjOut in [[ stage_in ]])
+{
+    float2 uv   = in.uv;
+    float  dist = abs(uv.x) + abs(uv.y);
+
+    // 境界をソフトにフェード
+    float alpha     = smoothstep(1.0f, 0.88f, dist);
+    float glow      = max(1.0f - dist, 0.0f);
+    float innerGlow = pow(glow, 1.5f);
+
+    // スペキュラハイライト
+    float2 lightDir = normalize(float2(0.4f, -0.6f));
+    float  spec     = pow(max(0.0f, dot(normalize(uv + 0.001f), lightDir)), 5.0f) * 0.9f;
+
+    // 十字スパークル
+    float crossH = 1.0f - smoothstep(0.0f, 0.06f, abs(uv.y));
+    float crossV = 1.0f - smoothstep(0.0f, 0.06f, abs(uv.x));
+    float cross  = max(crossH, crossV) * glow * 0.5f;
+
+    float4 col;
+    col.rgb = in.color.rgb * innerGlow + float3(spec) + float3(cross);
+    col.a   = in.color.a * alpha * clamp(innerGlow * 1.4f, 0.0f, 1.0f);
+    col.rgb = min(col.rgb, float3(1.5f));
     return col;
 }

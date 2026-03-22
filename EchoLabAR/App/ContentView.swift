@@ -1,21 +1,23 @@
 import SwiftUI
 
 struct ContentView: View {
+    @State private var selectedTab = 0
+
     var body: some View {
-        TabView {
-            RealityKitParticleView()
+        TabView(selection: $selectedTab) {
+            RealityKitParticleView(isActive: selectedTab == 0)
                 .tabItem {
                     Label("RealityKit", systemImage: "cube.transparent.fill")
                 }
                 .tag(0)
 
-            SceneKitParticleView()
+            SceneKitParticleView(isActive: selectedTab == 1)
                 .tabItem {
                     Label("SceneKit", systemImage: "sparkles")
                 }
                 .tag(1)
 
-            MetalParticleView()
+            MetalParticleView(isActive: selectedTab == 2)
                 .tabItem {
                     Label("Metal GPU", systemImage: "cpu.fill")
                 }

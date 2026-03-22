@@ -7,9 +7,11 @@ import ARKit
 // ECS (Entity Component System) アーキテクチャによる最新のアプローチ
 
 struct RealityKitParticleView: View {
+    let isActive: Bool
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            RealityKitARContainer()
+            RealityKitARContainer(isActive: isActive)
                 .edgesIgnoringSafeArea(.all)
 
             VStack(spacing: 4) {
@@ -29,22 +31,29 @@ struct RealityKitParticleView: View {
 // MARK: - UIViewRepresentable
 
 struct RealityKitARContainer: UIViewRepresentable {
+    let isActive: Bool
+
     func makeUIView(context: Context) -> ARView {
         let arView = ARView(frame: .zero)
-
-        // ARKit ワールドトラッキング設定
-        let config = ARWorldTrackingConfiguration()
-        config.planeDetection = [.horizontal, .vertical]
-        config.environmentTexturing = .automatic
-        arView.session.run(config)
-
-        // カメラを基準にパーティクルアンカーを配置
+        arView.session.run(makeARConfig())
         setupDiamondParticles(in: arView)
-
         return arView
     }
 
-    func updateUIView(_ uiView: ARView, context: Context) {}
+    func updateUIView(_ uiView: ARView, context: Context) {
+        if isActive {
+            uiView.session.run(makeARConfig())
+        } else {
+            uiView.session.pause()
+        }
+    }
+
+    private func makeARConfig() -> ARWorldTrackingConfiguration {
+        let config = ARWorldTrackingConfiguration()
+        config.planeDetection = [.horizontal, .vertical]
+        config.environmentTexturing = .automatic
+        return config
+    }
 
     // MARK: - Diamond Particle Setup
 
@@ -52,6 +61,19 @@ struct RealityKitARContainer: UIViewRepresentable {
         // カメラアンカー: 常にカメラ前方に追従
         let cameraAnchor = AnchorEntity(.camera)
         arView.scene.addAnchor(cameraAnchor)
+
+        // ひし形: ARセッション確立後にワールド空間のカメラ前方に配置
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak arView] in
+            guard let arView,
+                  let frame = arView.session.currentFrame,
+                  let diamond = RealityKitARContainer.makeDiamondMesh() else { return }
+            let c       = frame.camera.transform
+            let forward = -SIMD3<Float>(c.columns.2.x, c.columns.2.y, c.columns.2.z)
+            let pos     =  SIMD3<Float>(c.columns.3.x, c.columns.3.y, c.columns.3.z)
+            let anchor  = AnchorEntity(world: pos + forward * 0.8)
+            anchor.addChild(diamond)
+            arView.scene.addAnchor(anchor)
+        }
 
         // 5つのエミッターを弧状に配置 (カメラから約0.7〜1.0m前方)
         let configs: [(pos: SIMD3<Float>, color: DiamondColorScheme)] = [
@@ -105,6 +127,32 @@ struct RealityKitARContainer: UIViewRepresentable {
 
         entity.components[ParticleEmitterComponent.self] = particles
         return entity
+    }
+
+    // MARK: - Diamond Object
+
+    private static func makeDiamondMesh() -> ModelEntity? {
+        let w: Float = 0.12
+        let h: Float = 0.18
+
+        var desc = MeshDescriptor(name: "rhombus")
+        desc.positions = MeshBuffer([
+            SIMD3<Float>( 0,  h, 0),   // 0 top
+            SIMD3<Float>( w,  0, 0),   // 1 right
+            SIMD3<Float>( 0, -h, 0),   // 2 bottom
+            SIMD3<Float>(-w,  0, 0),   // 3 left
+        ])
+        desc.normals = MeshBuffer(Array(repeating: SIMD3<Float>(0, 0, 1), count: 4))
+        // front + back の両面を描画
+        desc.primitives = .triangles([0, 1, 2,  0, 2, 3,  0, 2, 1,  0, 3, 2])
+
+        guard let mesh = try? MeshResource.generate(from: [desc]) else { return nil }
+
+        var mat = UnlitMaterial()
+        mat.color = .init(tint: UIColor(red: 0.75, green: 0.93, blue: 1.0, alpha: 1.0))
+        mat.blending = .transparent(opacity: .init(floatLiteral: 0.55))
+
+        return ModelEntity(mesh: mesh, materials: [mat])
     }
 }
 

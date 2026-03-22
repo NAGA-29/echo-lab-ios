@@ -7,9 +7,11 @@ import ARKit
 // ノードベースの従来型アプローチ (WWDC25 でソフト非推奨が発表済み)
 
 struct SceneKitParticleView: View {
+    let isActive: Bool
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            SceneKitARContainer()
+            SceneKitARContainer(isActive: isActive)
                 .edgesIgnoringSafeArea(.all)
 
             VStack(spacing: 4) {
@@ -32,6 +34,7 @@ struct SceneKitParticleView: View {
 // MARK: - UIViewRepresentable
 
 struct SceneKitARContainer: UIViewRepresentable {
+    let isActive: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -42,20 +45,25 @@ struct SceneKitARContainer: UIViewRepresentable {
         sceneView.delegate = context.coordinator
         sceneView.autoenablesDefaultLighting = true
         sceneView.automaticallyUpdatesLighting = true
-
-        // ARKit ワールドトラッキング
-        let config = ARWorldTrackingConfiguration()
-        config.planeDetection = [.horizontal]
-        config.environmentTexturing = .automatic
-        sceneView.session.run(config)
-
-        // ダイヤモンドパーティクルをカメラ前方に配置
+        sceneView.session.run(makeARConfig())
         setupDiamondParticles(in: sceneView)
-
         return sceneView
     }
 
-    func updateUIView(_ uiView: ARSCNView, context: Context) {}
+    func updateUIView(_ uiView: ARSCNView, context: Context) {
+        if isActive {
+            uiView.session.run(makeARConfig())
+        } else {
+            uiView.session.pause()
+        }
+    }
+
+    private func makeARConfig() -> ARWorldTrackingConfiguration {
+        let config = ARWorldTrackingConfiguration()
+        config.planeDetection = [.horizontal]
+        config.environmentTexturing = .automatic
+        return config
+    }
 
     // MARK: - Particle Setup
 
@@ -104,25 +112,25 @@ struct SceneKitARContainer: UIViewRepresentable {
         ps.particleImage = makeDiamondImage(size: 64, colors: colors)
 
         // 生成レート
-        ps.birthRate = 18
+        ps.birthRate = 1
         ps.emissionDuration = -1   // 無限に放出
         ps.loops = true
 
         // ライフスパン
         ps.particleLifeSpan = 3.0
-        ps.particleLifeSpanVariation = 1.5
+        ps.particleLifeSpanVariation = 1.0
 
         // サイズ (AR空間単位 = メートル相当)
-        ps.particleSize = 0.025
-        ps.particleSizeVariation = 0.015
+        ps.particleSize = 0.012
+        ps.particleSizeVariation = 0.008
 
         // カラー
         ps.particleColor = colors.first ?? .white
         ps.particleColorVariation = SCNVector4(0.1, 0.1, 0.1, 0.0)
 
         // 速度: ゆっくり浮遊
-        ps.particleVelocity = 0.04
-        ps.particleVelocityVariation = 0.02
+        ps.particleVelocity = 0.025
+        ps.particleVelocityVariation = 0.015
 
         // 全方向に放出
         ps.spreadingAngle = 180
