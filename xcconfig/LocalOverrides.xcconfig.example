@@ -1,0 +1,6 @@
+// LocalOverrides.xcconfig
+// Copy this file to xcconfig/LocalOverrides.xcconfig and fill in your own values.
+// This file is listed in .gitignore and should NOT be committed to source control.
+
+// Your Apple Developer Team ID (found at https://developer.apple.com/account under Membership).
+DEVELOPMENT_TEAM = YOUR_TEAM_ID_HERE
