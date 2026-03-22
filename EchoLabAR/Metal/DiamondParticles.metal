@@ -191,3 +191,78 @@ fragment float4 particleFragment(
 
     return col;
 }
+
+// ============================================================
+// ひし形オブジェクト (静的・カメラ前方固定)
+// ============================================================
+
+struct DiamondObjectUniforms {
+    float4x4 projectionMatrix;  // 64 bytes
+    float4x4 viewMatrix;        // 64 bytes
+    float4   color;             // 16 bytes
+    float4   worldCenter;       // 16 bytes (xyz使用, w=pad)
+    float    halfWidth;         //  4 bytes
+    float    halfHeight;        //  4 bytes
+    float2   _pad;              //  8 bytes
+};
+
+struct DiamondObjOut {
+    float4 position [[ position ]];
+    float2 uv;
+    float4 color;
+};
+
+// 頂点シェーダー: 6頂点 (2三角形) をユニフォームだけで生成
+vertex DiamondObjOut diamondObjVertex(
+    uint                            vid      [[ vertex_id ]],
+    constant DiamondObjectUniforms& uniforms [[ buffer(0) ]])
+{
+    // ひし形 UV: top, right, bottom, left
+    float2 uvs[4]  = { float2(0, 1), float2(1, 0), float2(0, -1), float2(-1, 0) };
+    uint   tris[6] = { 0, 1, 2,  0, 2, 3 };
+
+    float2 uv = uvs[tris[vid]];
+
+    // ワールド空間での頂点位置 (ひし形はXY平面に展開)
+    float3 worldPos = uniforms.worldCenter.xyz
+                    + float3(uv.x * uniforms.halfWidth,
+                             uv.y * uniforms.halfHeight,
+                             0.0f);
+
+    // ワールド → カメラ → クリップ
+    float4 camPos  = uniforms.viewMatrix * float4(worldPos, 1.0f);
+    float4 clipPos = uniforms.projectionMatrix * camPos;
+
+    DiamondObjOut out;
+    out.position = clipPos;
+    out.uv       = uv;
+    out.color    = uniforms.color;
+    return out;
+}
+
+// フラグメントシェーダー: 内側グロー + スペキュラ + 十字スパークル
+fragment float4 diamondObjFragment(DiamondObjOut in [[ stage_in ]])
+{
+    float2 uv   = in.uv;
+    float  dist = abs(uv.x) + abs(uv.y);
+
+    // 境界をソフトにフェード
+    float alpha     = smoothstep(1.0f, 0.88f, dist);
+    float glow      = max(1.0f - dist, 0.0f);
+    float innerGlow = pow(glow, 1.5f);
+
+    // スペキュラハイライト
+    float2 lightDir = normalize(float2(0.4f, -0.6f));
+    float  spec     = pow(max(0.0f, dot(normalize(uv + 0.001f), lightDir)), 5.0f) * 0.9f;
+
+    // 十字スパークル
+    float crossH = 1.0f - smoothstep(0.0f, 0.06f, abs(uv.y));
+    float crossV = 1.0f - smoothstep(0.0f, 0.06f, abs(uv.x));
+    float cross  = max(crossH, crossV) * glow * 0.5f;
+
+    float4 col;
+    col.rgb = in.color.rgb * innerGlow + float3(spec) + float3(cross);
+    col.a   = in.color.a * alpha * clamp(innerGlow * 1.4f, 0.0f, 1.0f);
+    col.rgb = min(col.rgb, float3(1.5f));
+    return col;
+}
