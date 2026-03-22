@@ -1,0 +1,6 @@
+# Local developer overrides - never commit these
+xcconfig/LocalOverrides.xcconfig
+
+# Xcode user-specific files
+xcuserdata/
+*.xcuserstate
